@@ -8,7 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.2.19"
+var pluginVersion = "0.2.20"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -152,6 +152,7 @@ func handleMethod(method string, raw []byte) (any, error) {
 	case "management.register":
 		return map[string]any{
 			"routes": []map[string]any{
+				{"Method": "POST", "Path": "/v0/management/doujie-oauth/account-launch", "Description": "Starts the isolated sign-in browser for a pending login state."},
 				{"Method": "GET", "Path": "/v0/management/doujie-oauth/video/status", "Description": "Video task leases and quota cooldowns."},
 				{"Method": "POST", "Path": "/v0/management/doujie-oauth/video/cooldowns/clear", "Description": "Clear one or all video quota cooldowns."},
 			},
@@ -159,7 +160,6 @@ func handleMethod(method string, raw []byte) (any, error) {
 				{"path": "/logo.png", "menu": "", "description": "Plugin logo."},
 				{"path": "/imported.html", "menu": "", "description": "Desktop import result page."},
 				{"path": "/account.html", "menu": "", "description": "Browser-based account sign-in page."},
-				{"path": "/account-launch", "menu": "", "description": "Starts the isolated sign-in browser for a pending login state."},
 				{"path": "/doubao.png", "menu": "", "description": "Domestic sign-in logo."},
 				{"path": "/dola.png", "menu": "", "description": "International sign-in logo."},
 				{"path": "/doujie.json", "menu": "", "description": "Public plugin declaration."},

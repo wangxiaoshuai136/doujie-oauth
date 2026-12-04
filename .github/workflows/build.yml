@@ -46,6 +46,7 @@ jobs:
           - { runner: macos-15-intel, goos: darwin, goarch: amd64, ext: dylib }
           - { runner: macos-15-intel, goos: darwin, goarch: arm64, ext: dylib }
           - { runner: windows-latest, goos: windows, goarch: amd64, ext: dll }
+          - { runner: ubuntu-24.04, goos: windows, goarch: arm64, ext: dll }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -56,11 +57,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: echo "C:/msys64/mingw64/bin" >> "$GITHUB_PATH"
+      - name: Install llvm-mingw for windows/arm64
+        if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xz-utils
+          curl -fsSL -o /tmp/llvm-mingw.tar.xz \
+            https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64.tar.xz
+          sudo mkdir -p /opt/llvm-mingw
+          sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
       - name: Resolve version
         shell: bash
         run: |
           set -euo pipefail
-          version="0.2.19"
+          version="0.2.20"
           if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             version="${GITHUB_REF_NAME#v}"
           fi
@@ -83,6 +94,8 @@ jobs:
             printf '#!/bin/sh\nexec clang -arch arm64 "$@"\n' > "$wrapper"
             chmod +x "$wrapper"
             export CC="$wrapper"
+          elif [[ "${GOOS}" == "windows" && "${GOARCH}" == "arm64" ]]; then
+            export CC="aarch64-w64-mingw32-gcc"
           fi
           CGO_ENABLED=1 go build -trimpath -buildmode=c-shared \
             -ldflags "-s -w -X main.pluginVersion=${VERSION}" \
@@ -126,7 +139,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -l dist
-          test -n "$(ls dist/*.zip 2>/dev/null)"
+          test "$(ls dist/*.zip 2>/dev/null | wc -l)" -eq 6
           test -s dist/checksums.txt
       - name: Extract user-readable release notes
         shell: bash

@@ -221,9 +221,16 @@ func (s *sequenceSender) Do(req pluginapi.HTTPRequest) (pluginapi.HTTPResponse, 
 }
 
 func TestAccountLaunchRejectsInvalidState(t *testing.T) {
-	resp := handleAccountLaunch(pluginapi.ManagementRequest{Method: http.MethodGet})
+	resp := handleAccountLaunch(pluginapi.ManagementRequest{Method: http.MethodPost})
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("missing state must be rejected: %+v", resp)
+	}
+	invalidResp := handleAccountLaunch(pluginapi.ManagementRequest{
+		Method: http.MethodPost,
+		Body:   []byte(`{"state":"invalid-state"}`),
+	})
+	if invalidResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid state body must be rejected: %+v", invalidResp)
 	}
 	if err := launchPendingBrowser("invalid-state"); err == nil {
 		t.Fatal("invalid state must not launch a browser")

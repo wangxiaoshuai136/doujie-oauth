@@ -138,6 +138,15 @@ func handleManagementRequest(req pluginapi.ManagementRequest) (pluginapi.Managem
 		path = "/v0/management" + path
 	}
 	switch path {
+	case "/v0/management/doujie-oauth/account-launch":
+		if !strings.EqualFold(req.Method, http.MethodPost) {
+			return pluginapi.ManagementResponse{
+				StatusCode: http.StatusMethodNotAllowed,
+				Headers:    http.Header{"Allow": {http.MethodPost}},
+				Body:       []byte(`{"error":"method not allowed"}`),
+			}, nil
+		}
+		return handleAccountLaunch(req), nil
 	case "/v0/management/doujie-oauth/video/status":
 		if !strings.EqualFold(req.Method, http.MethodGet) && req.Method != "" {
 			return pluginapi.ManagementResponse{
