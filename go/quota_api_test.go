@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
@@ -66,42 +67,58 @@ func TestMergeQuotaAPIWindowsAndCards(t *testing.T) {
 	if out.Subscription == nil || out.Subscription.Plan != "个人订阅" {
 		t.Fatalf("unexpected subscription: %+v", out.Subscription)
 	}
-	var sawFiveHour, sawSevenDay, sawResetCard bool
-	for _, group := range out.Groups {
-		for _, bucket := range group.Buckets {
-			switch bucket.Window {
-			case windowFiveHour:
-				sawFiveHour = true
-				if bucket.RemainingFraction < 0.79 || bucket.RemainingFraction > 0.81 {
-					t.Fatalf("unexpected 5h fraction: %v", bucket.RemainingFraction)
-				}
-				if bucket.ResetTime == "" {
-					t.Fatal("5h bucket should carry reset time")
-				}
-			case windowSevenDay:
-				sawSevenDay = true
-				if bucket.RemainingFraction < 0.69 || bucket.RemainingFraction > 0.71 {
-					t.Fatalf("unexpected 7d fraction: %v", bucket.RemainingFraction)
-				}
-			case "reset_card":
-				sawResetCard = true
-				if bucket.RemainingFraction != 1 {
-					t.Fatalf("reset card should be available: %v", bucket.RemainingFraction)
-				}
+	if len(out.Groups) != 1 || out.Groups[0].DisplayName != "" {
+		t.Fatalf("expected single unnamed standard window group, got %+v", out.Groups)
+	}
+	var sawFiveHour, sawSevenDay bool
+	for _, bucket := range out.Groups[0].Buckets {
+		switch bucket.Window {
+		case windowFiveHour:
+			sawFiveHour = true
+			if bucket.RemainingFraction < 0.79 || bucket.RemainingFraction > 0.81 {
+				t.Fatalf("unexpected 5h fraction: %v", bucket.RemainingFraction)
+			}
+			if bucket.ResetTime == "" {
+				t.Fatal("5h bucket should carry reset time")
+			}
+		case windowSevenDay:
+			sawSevenDay = true
+			if bucket.RemainingFraction < 0.69 || bucket.RemainingFraction > 0.71 {
+				t.Fatalf("unexpected 7d fraction: %v", bucket.RemainingFraction)
+			}
+			if !strings.Contains(bucket.Description, "可用重置卡 2 张（PC 1 / 通用 1）") {
+				t.Fatalf("expected reset card note in description, got %q", bucket.Description)
 			}
 		}
 	}
-	if !sawFiveHour || !sawSevenDay || !sawResetCard {
-		t.Fatalf("missing buckets: 5h=%v 7d=%v card=%v %+v", sawFiveHour, sawSevenDay, sawResetCard, out.Groups)
+	if !sawFiveHour || !sawSevenDay {
+		t.Fatalf("missing buckets: 5h=%v 7d=%v %+v", sawFiveHour, sawSevenDay, out.Groups)
 	}
-	var cardMetric bool
-	for _, metric := range out.Summary {
-		if metric.Key == "reset_cards" && metric.Value == 2 {
-			cardMetric = true
-		}
+	if len(out.Summary) != 0 {
+		t.Fatalf("expected no duplicate summary metrics, got %+v", out.Summary)
 	}
-	if !cardMetric {
-		t.Fatalf("missing reset card metric: %+v", out.Summary)
+}
+
+func TestMergeQuotaAPIMonthlyQuotaWithoutStartTime(t *testing.T) {
+	summary := []byte(`{"code":0,"data":{"member_info":{"hasActiveSubscription":true},"current_subscription":{"status":3,"display":{"product_name":"个人订阅"}},"window_limit_section":{"window_limit_groups":[{"feature_group":"monthly_quota","window_limits":[{"start_time":0,"end_time":1798356503290,"used_amount":"1,474","total_amount":"9,000","used_percent":16,"window_type":4}]}]}}}`)
+	balance := []byte(`{"code":0,"data":{"available_count":0,"available_count_by_card_key":{"pc_quota_reset_card":0,"quota_reset_card":0},"has_available_card":false,"hide_entry":false}}`)
+	sender := &quotaFakeSender{summary: summary, balance: balance}
+	out := mergeQuotaAPI(pluginapi.QuotaFetchRequest{StorageJSON: testCredentialJSON(t)}, sender, pluginapi.QuotaFetchResponse{})
+	if len(out.Groups) != 1 || out.Groups[0].DisplayName != "" || len(out.Groups[0].Buckets) != 1 {
+		t.Fatalf("unexpected groups: %+v", out.Groups)
+	}
+	bucket := out.Groups[0].Buckets[0]
+	if bucket.Window != windowMonthly {
+		t.Fatalf("window = %q, want %q", bucket.Window, windowMonthly)
+	}
+	if bucket.ResetTime != "2026-12-27T07:28:23Z" {
+		t.Fatalf("reset = %q", bucket.ResetTime)
+	}
+	if bucket.Description != "已用 1474 / 9000 · 可用重置卡 0 张" {
+		t.Fatalf("description = %q", bucket.Description)
+	}
+	if len(out.Summary) != 0 {
+		t.Fatalf("summary = %+v, want empty", out.Summary)
 	}
 }
 

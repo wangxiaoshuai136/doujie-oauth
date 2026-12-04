@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	windowFiveHour = "5h"
-	windowSevenDay = "7d"
+	windowFiveHour = "5 小时限额"
+	windowDaily    = "每日限额"
+	windowSevenDay = "周限额"
+	windowMonthly  = "月度订阅额度"
 )
 
 type usageEvent struct {
@@ -148,34 +150,24 @@ func localQuotaFetch(req pluginapi.QuotaFetchRequest) (pluginapi.QuotaFetchRespo
 	fiveHour := windowBounds(events, 5*time.Hour, now)
 	sevenDay := windowBounds(events, 7*24*time.Hour, now)
 	label := authLabel(req.StorageJSON)
-	summary := []pluginapi.QuotaMetric{
-		{Key: "requests_5h", Label: "5 小时窗口请求数", Value: float64(fiveHour.Requests), Unit: "requests", Format: "number"},
-		{Key: "requests_7d", Label: "7 天窗口请求数", Value: float64(sevenDay.Requests), Unit: "requests", Format: "number"},
-		{Key: "failures_7d", Label: "7 天窗口限流/失败", Value: float64(sevenDay.Failures), Unit: "events", Format: "number"},
-	}
-	if fiveHour.Requests == 0 && sevenDay.Requests == 0 {
-		summary = append(summary, pluginapi.QuotaMetric{Key: "note", Label: "状态", Value: 0, Unit: "", Format: "number"})
-	}
 	out := pluginapi.QuotaFetchResponse{
 		Subscription: &pluginapi.QuotaSubscription{
 			Plan:     "doubao-personal",
 			TierName: label,
 		},
-		Summary: summary,
 		Groups: []pluginapi.QuotaGroup{{
-			DisplayName: "豆姐订阅额度（本地估算）",
 			Buckets: []pluginapi.QuotaBucket{
 				{
 					Window:            windowFiveHour,
 					RemainingFraction: remainingFraction(events, 5*time.Hour, 5, now),
 					ResetTime:         resetTime(events, 5*time.Hour, now),
-					Description:       describeBucket(fiveHour, "5 小时滚动窗口（本地估算，重置为窗口起点 + 5h）"),
+					Description:       describeBucket(fiveHour, "本地估算 · 重置为窗口起点 + 5h"),
 				},
 				{
 					Window:            windowSevenDay,
 					RemainingFraction: remainingFraction(events, 7*24*time.Hour, 30, now),
 					ResetTime:         resetTime(events, 7*24*time.Hour, now),
-					Description:       describeBucket(sevenDay, "7 天滚动窗口（本地估算，重置为窗口起点 + 7d）"),
+					Description:       describeBucket(sevenDay, "本地估算 · 重置为窗口起点 + 7d"),
 				},
 			},
 		}},

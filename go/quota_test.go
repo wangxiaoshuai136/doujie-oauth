@@ -60,14 +60,17 @@ func TestQuotaFetchShape(t *testing.T) {
 	if len(resp.Groups) != 1 || len(resp.Groups[0].Buckets) != 2 {
 		t.Fatalf("unexpected groups: %+v", resp.Groups)
 	}
+	if resp.Groups[0].DisplayName != "" {
+		t.Fatalf("expected empty group display name, got %q", resp.Groups[0].DisplayName)
+	}
 	if resp.Groups[0].Buckets[0].Window != windowFiveHour || resp.Groups[0].Buckets[1].Window != windowSevenDay {
 		t.Fatalf("unexpected windows: %+v", resp.Groups[0].Buckets)
 	}
 	if resp.Groups[0].Buckets[1].RemainingFraction >= 1 {
 		t.Fatalf("failure should reduce remaining fraction: %+v", resp.Groups[0].Buckets[1])
 	}
-	if len(resp.Summary) < 3 {
-		t.Fatalf("expected summary metrics: %+v", resp.Summary)
+	if len(resp.Summary) != 0 {
+		t.Fatalf("expected no duplicate summary metrics, got %+v", resp.Summary)
 	}
 }
 

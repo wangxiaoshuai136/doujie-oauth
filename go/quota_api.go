@@ -52,11 +52,14 @@ type windowLimit struct {
 	UsedPercent      flexNumber `json:"used_percent"`
 	TotalUsedPercent flexNumber `json:"total_used_percent"`
 	Unit             string     `json:"unit"`
+	WindowType       int        `json:"window_type"`
 }
 
 type windowGroup struct {
-	Title   string `json:"title"`
-	Display struct {
+	Title            string `json:"title"`
+	FeatureGroup     string `json:"feature_group"`
+	FeatureGroupName string `json:"feature_group_name"`
+	Display          struct {
 		Title string `json:"title"`
 	} `json:"display"`
 	WindowLimits []windowLimit `json:"window_limits"`
@@ -240,19 +243,69 @@ func toUnixSeconds(value flexNumber) int64 {
 	return raw
 }
 
-func windowLabel(limit windowLimit) string {
+func windowLabel(group windowGroup, limit windowLimit, now time.Time) string {
 	start := toUnixSeconds(limit.StartTime)
 	end := toUnixSeconds(limit.EndTime)
 	if start > 0 && end > start {
 		duration := end - start
 		switch {
 		case duration >= 4*3600 && duration <= 6*3600:
-			return "5h"
+			return windowFiveHour
+		case duration >= 20*3600 && duration <= 28*3600:
+			return windowDaily
 		case duration >= 6*24*3600 && duration <= 8*24*3600:
-			return "7d"
+			return windowSevenDay
+		case duration >= 27*24*3600 && duration <= 32*24*3600:
+			return windowMonthly
+		case duration >= 24*3600:
+			days := int((duration + 43200) / 86400)
+			if days > 0 && days <= 366 {
+				return fmt.Sprintf("订阅额度（%d天）", days)
+			}
+		case duration >= 3600:
+			hours := int((duration + 1800) / 3600)
+			if hours > 0 && hours <= 744 {
+				return fmt.Sprintf("订阅额度（%d小时）", hours)
+			}
 		}
 	}
-	return "window"
+
+	hint := strings.ToLower(strings.Join([]string{
+		group.FeatureGroup,
+		group.FeatureGroupName,
+		group.Display.Title,
+		group.Title,
+	}, " "))
+	switch {
+	case strings.Contains(hint, "monthly") || strings.Contains(hint, "month") || strings.Contains(hint, "月") || limit.WindowType == 4:
+		return windowMonthly
+	case strings.Contains(hint, "weekly") || strings.Contains(hint, "week") || strings.Contains(hint, "周") || strings.Contains(hint, "7d"):
+		return windowSevenDay
+	case strings.Contains(hint, "daily") || strings.Contains(hint, "day") || strings.Contains(hint, "日") || strings.Contains(hint, "24h"):
+		return windowDaily
+	case strings.Contains(hint, "five_hour") || strings.Contains(hint, "5h") || strings.Contains(hint, "5小时") || strings.Contains(hint, "5 小时"):
+		return windowFiveHour
+	}
+
+	if end > now.Unix() {
+		rem := end - now.Unix()
+		switch {
+		case rem <= 6*3600:
+			return windowFiveHour
+		case rem <= 28*3600:
+			return windowDaily
+		case rem <= 8*24*3600:
+			return windowSevenDay
+		case rem <= 45*24*3600:
+			return windowMonthly
+		default:
+			days := int((rem + 86399) / 86400)
+			if days > 0 && days <= 366 {
+				return fmt.Sprintf("订阅额度（%d天）", days)
+			}
+		}
+	}
+	return windowMonthly
 }
 
 func windowRemaining(limit windowLimit) float64 {
@@ -299,7 +352,7 @@ func formatAmount(value float64) string {
 	return strconv.FormatFloat(value, 'f', 1, 64)
 }
 
-func bucketsFromSection(section windowSection) []pluginapi.QuotaBucket {
+func bucketsFromSection(section windowSection, now time.Time) []pluginapi.QuotaBucket {
 	var buckets []pluginapi.QuotaBucket
 	for _, group := range section.WindowLimitGroups {
 		for _, limit := range group.WindowLimits {
@@ -309,11 +362,11 @@ func bucketsFromSection(section windowSection) []pluginapi.QuotaBucket {
 				reset = time.Unix(end, 0).UTC().Format(time.RFC3339)
 			}
 			description := windowDescription(limit)
-			if title := firstNonEmpty(group.Display.Title, group.Title); title != "" {
+			if title := firstNonEmpty(group.Display.Title, group.Title, group.FeatureGroupName); title != "" {
 				description = title + " · " + description
 			}
 			buckets = append(buckets, pluginapi.QuotaBucket{
-				Window:            windowLabel(limit),
+				Window:            windowLabel(group, limit, now),
 				RemainingFraction: windowRemaining(limit),
 				ResetTime:         reset,
 				Description:       description,
@@ -334,6 +387,22 @@ func cardMetricValue(balance cardBalanceResponse) int {
 	return total
 }
 
+func formatResetCardNote(balance cardBalanceResponse) string {
+	cards := cardMetricValue(balance)
+	if cards > 0 {
+		return fmt.Sprintf(
+			"可用重置卡 %d 张（PC %d / 通用 %d）",
+			cards,
+			int(balance.Data.AvailableCountByCardKey[pcResetCardKey]),
+			int(balance.Data.AvailableCountByCardKey[resetCardKey]),
+		)
+	}
+	if balance.Data.HideEntry {
+		return ""
+	}
+	return "可用重置卡 0 张"
+}
+
 func mergeQuotaAPI(req pluginapi.QuotaFetchRequest, sender httpSender, local pluginapi.QuotaFetchResponse) pluginapi.QuotaFetchResponse {
 	c, err := readCredential(req.StorageJSON)
 	if err != nil {
@@ -343,15 +412,20 @@ func mergeQuotaAPI(req pluginapi.QuotaFetchRequest, sender httpSender, local plu
 	balance, balanceErr := fetchCardBalance(sender, c)
 
 	if summaryErr == nil {
-		buckets := bucketsFromSection(summary.Data.WindowLimitSection)
+		now := time.Now()
+		if srvSec := toUnixSeconds(summary.Data.ServiceCurrentTime); srvSec > 0 {
+			now = time.Unix(srvSec, 0)
+		}
+		buckets := bucketsFromSection(summary.Data.WindowLimitSection, now)
 		if len(buckets) == 0 {
-			buckets = bucketsFromSection(summary.Data.EnterpriseWindowLimitSection)
+			buckets = bucketsFromSection(summary.Data.EnterpriseWindowLimitSection, now)
 		}
 		if len(buckets) == 0 {
-			buckets = bucketsFromSection(summary.Data.IncentiveQuotaSection)
+			buckets = bucketsFromSection(summary.Data.IncentiveQuotaSection, now)
 		}
 		if len(buckets) > 0 {
-			local.Groups = []pluginapi.QuotaGroup{{DisplayName: "豆姐订阅额度", Buckets: buckets}}
+			// 置空 DisplayName 并使用带周期标识的窗口标题，使客户端渲染标准窗口用量与预测三栏面板
+			local.Groups = []pluginapi.QuotaGroup{{Buckets: buckets}}
 			local.Summary = nil
 		}
 		if summary.Data.MemberInfo.HasActiveSubscription || summary.Data.CurrentSubscription.Status != 0 {
@@ -368,26 +442,17 @@ func mergeQuotaAPI(req pluginapi.QuotaFetchRequest, sender httpSender, local plu
 	}
 
 	if balanceErr == nil {
-		cards := cardMetricValue(balance)
-		local.Summary = append(local.Summary, pluginapi.QuotaMetric{
-			Key:    "reset_cards",
-			Label:  "可用重置卡",
-			Value:  float64(cards),
-			Unit:   "cards",
-			Format: "number",
-		})
-		fraction := 0.0
-		if cards > 0 {
-			fraction = 1
+		if note := formatResetCardNote(balance); note != "" && len(local.Groups) > 0 {
+			lastGroup := &local.Groups[len(local.Groups)-1]
+			if len(lastGroup.Buckets) > 0 {
+				lastBucket := &lastGroup.Buckets[len(lastGroup.Buckets)-1]
+				if lastBucket.Description != "" {
+					lastBucket.Description += " · " + note
+				} else {
+					lastBucket.Description = note
+				}
+			}
 		}
-		local.Groups = append(local.Groups, pluginapi.QuotaGroup{
-			DisplayName: "额度重置卡",
-			Buckets: []pluginapi.QuotaBucket{{
-				Window:            "reset_card",
-				RemainingFraction: fraction,
-				Description:       fmt.Sprintf("可用 %d 张（pc %d / 通用 %d）", cards, int(balance.Data.AvailableCountByCardKey[pcResetCardKey]), int(balance.Data.AvailableCountByCardKey[resetCardKey])),
-			}},
-		})
 	}
 	return local
 }
