@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
+	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
 func TestConcurrencyGateAppliesConfigUpdates(t *testing.T) {
@@ -200,5 +203,90 @@ func TestUpstreamErrorForVerificationBody(t *testing.T) {
 	}
 	if authCooldownError("http-verify") == nil {
 		t.Fatal("HTTP verification body did not apply cooldown")
+	}
+}
+
+func TestBuildRequestKeepsBaseModelWithoutPrefixOrEffort(t *testing.T) {
+	if err := configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = configure(nil) }()
+	c := catalogTestCredential()
+	primeCatalogForTest(t, c)
+	storage, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for model, want := range map[string]string{
+		"doujie/doubao-pro(high)": "doubao-pro",
+		"doujie/doubao-pro":       "doubao-pro",
+		"doubao-pro(high)":        "doubao-pro",
+		"doubao-pro":              "doubao-pro",
+	} {
+		payload := []byte(`{"model":"` + model + `","messages":[{"role":"user","content":"hello"}]}`)
+		plan, err := buildRequest(pluginapi.ExecutorRequest{Payload: payload, Model: model, Format: "openai", StorageJSON: storage}, nil)
+		if err != nil {
+			t.Fatalf("model %q: %v", model, err)
+		}
+		if plan.Model != want {
+			t.Fatalf("model %q: response model = %q, want %q", model, plan.Model, want)
+		}
+	}
+}
+
+func TestExecuteReportsBaseModelInResponse(t *testing.T) {
+	if err := configure(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = configure(nil) }()
+	c := catalogTestCredential()
+	primeCatalogForTest(t, c)
+	storage, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const requestModel = "doujie/doubao-pro(high)"
+	for format, payload := range map[string]string{
+		"openai":          `{"model":"` + requestModel + `","messages":[{"role":"user","content":"hello"}]}`,
+		"openai-response": `{"model":"` + requestModel + `","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}]}`,
+		"claude":          `{"model":"` + requestModel + `","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}`,
+	} {
+		sender := &catalogTestSender{body: []byte("data: {\"text\":\"你好\"}\n\n")}
+		response, err := execute(pluginapi.ExecutorRequest{Payload: []byte(payload), Model: requestModel, Format: format, AuthID: "base-model-" + format, StorageJSON: storage}, sender)
+		if err != nil {
+			t.Fatalf("%s: %v", format, err)
+		}
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.Unmarshal(response.Payload, &body); err != nil {
+			t.Fatalf("%s: decode response: %v", format, err)
+		}
+		if body.Model != "doubao-pro" {
+			t.Fatalf("%s: response model = %q, want doubao-pro", format, body.Model)
+		}
+		if response.Metadata["upstream_model"] != "doubao-pro" {
+			t.Fatalf("%s: upstream model = %#v", format, response.Metadata["upstream_model"])
+		}
+	}
+}
+
+func TestStreamFramesCarryBaseModelOnly(t *testing.T) {
+	for _, format := range []string{"openai", "openai-response", "claude"} {
+		stream := newStreamEncoder(format, cleanModelID("doujie/doubao-pro(high)"), false)
+		frames := append(stream.Start(), stream.Handle(doubaoMessage{Think: "想一想", Text: "你好"})...)
+		frames = append(frames, stream.Finish()...)
+		sawModel := false
+		for _, frame := range frames {
+			if bytes.Contains(frame, []byte("doujie/")) || bytes.Contains(frame, []byte("(high)")) {
+				t.Fatalf("%s frame leaks the request model: %s", format, frame)
+			}
+			if bytes.Contains(frame, []byte(`"model":"doubao-pro"`)) {
+				sawModel = true
+			}
+		}
+		if !sawModel {
+			t.Fatalf("%s stream never reported the base model", format)
+		}
 	}
 }

@@ -79,7 +79,7 @@ func isVideoModel(model string) bool {
 }
 
 func videoResponseModel(model string) string {
-	model = strings.TrimSpace(model)
+	model = cleanModelID(model)
 	if model != "" {
 		return model
 	}

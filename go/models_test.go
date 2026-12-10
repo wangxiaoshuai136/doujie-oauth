@@ -93,8 +93,8 @@ func TestVideoModelAcceptsPrefix(t *testing.T) {
 	}
 }
 
-func TestVideoResponseModelEchoesRequest(t *testing.T) {
-	if got := videoResponseModel("doujie/seedance-2.0"); got != "doujie/seedance-2.0" {
+func TestVideoResponseModelStripsPrefix(t *testing.T) {
+	if got := videoResponseModel("doujie/seedance-2.0"); got != "seedance-2.0" {
 		t.Fatalf("prefixed video response model = %q", got)
 	}
 	if got := videoResponseModel("  "); got != videoModelID {

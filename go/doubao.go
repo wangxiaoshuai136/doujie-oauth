@@ -63,12 +63,10 @@ func buildRequest(req pluginapi.ExecutorRequest, sender httpSender) (preparedReq
 	if model == "" {
 		model = "doubao"
 	}
-	requestedModel := model
 	baseModel, suffixEffort := splitModelAndEffort(model)
 	baseModel = cleanModelID(baseModel)
 	if baseModel == "" {
 		baseModel = "doubao"
-		requestedModel = baseModel
 	}
 	selection, hasSelection := selectionForRequest(c, baseModel, sender)
 	if c.site() != siteCN {
@@ -163,7 +161,7 @@ func buildRequest(req pluginapi.ExecutorRequest, sender httpSender) (preparedReq
 			return out, pluginabi.NewError("signer_error", err.Error(), 503)
 		}
 	}
-	return preparedRequest{HTTP: httpReq, Model: requestedModel, AuthID: req.AuthID, DeepThink: deep, InputChars: chars, Endpoint: endpoint, Format: format}, nil
+	return preparedRequest{HTTP: httpReq, Model: baseModel, AuthID: req.AuthID, DeepThink: deep, InputChars: chars, Endpoint: endpoint, Format: format}, nil
 }
 
 func securityParams(c credential, model string) url.Values {
