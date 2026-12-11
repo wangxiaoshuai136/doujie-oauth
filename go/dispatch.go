@@ -8,7 +8,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.2.22"
+var pluginVersion = "0.2.23"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -115,8 +115,8 @@ func handleMethod(method string, raw []byte) (any, error) {
 			"identifiers":          []string{entryID, internationalEntryID},
 			"credential_providers": []string{credentialProvider},
 			"entries": []map[string]any{
-				{"identifier": entryID, "name": "豆姐（国内版）", "logo": resourceAssetURL("doubao.png")},
-				{"identifier": internationalEntryID, "name": "豆姐国际版（Dola）", "logo": resourceAssetURL("dola.png")},
+				{"identifier": entryID, "name": "Doujie", "logo": resourceAssetURL("doubao.png")},
+				{"identifier": internationalEntryID, "name": "Dola", "logo": resourceAssetURL("dola.png")},
 			},
 		}, nil
 	case "executor.identifier", "model.identifier":
